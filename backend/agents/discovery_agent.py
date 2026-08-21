@@ -216,11 +216,17 @@ def discover_leads(icp: dict, max_leads: int = 5, exclude_existing: bool = True)
         except Exception as e:
             print(f"Apify call failed or rate-limited: {e}")
 
-    EXCLUDED_COMPANIES = {
-        "microsoft", "google", "apple", "amazon", "meta", "tesla",
-        "netflix", "uber", "airbnb", "salesforce", "oracle", "ibm",
-        "deloitte", "mckinsey", "accenture"
-    }
+    EXCLUDED_COMPANIES = [
+        "microsoft", "google", "apple", "amazon", "meta",
+        "gates foundation", "hyundai", "hyundai motor",
+        "blackrock", "tesla", "mckinsey", "deloitte",
+        "goldman sachs", "jpmorgan", "walmart", "samsung"
+    ]
+
+    EXCLUDED_TITLES = [
+        "co-chair", "chairman", "general purchase",
+        "customs", "board of directors"
+    ]
 
     leads = []
     industry_tools = INDUSTRY_CONFIG.get(industry, INDUSTRY_CONFIG["SaaS"]).get("technographics", [])
@@ -234,8 +240,16 @@ def discover_leads(icp: dict, max_leads: int = 5, exclude_existing: bool = True)
 
         if not website or not name or not company:
             continue
-        if company.lower() in EXCLUDED_COMPANIES:
+
+        company_lower = company.lower()
+        title_lower = item.get("title", "").lower()
+
+        if any(ex in company_lower for ex in EXCLUDED_COMPANIES):
             continue
+
+        if any(ex in title_lower for ex in EXCLUDED_TITLES):
+            continue
+
         if "email_not_unlocked" in str(email):
             email = ""
 
@@ -265,3 +279,13 @@ def discover_leads(icp: dict, max_leads: int = 5, exclude_existing: bool = True)
 
     print(f"Lead Discovery completed: {len(leads)} qualified leads returned.\n")
     return leads
+
+
+if __name__ == "__main__":
+    try:
+        from backend.core.config import DEFAULT_ICP
+    except ModuleNotFoundError:
+        from core.config import DEFAULT_ICP
+    leads = discover_leads(DEFAULT_ICP, max_leads=3)
+    for lead in leads:
+        print(lead)

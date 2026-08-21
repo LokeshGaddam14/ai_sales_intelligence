@@ -1,37 +1,37 @@
 from fastmcp import FastMCP
 import json
-import os
 import sys
+import os
 
-# Add backend directory to sys.path if running as standalone
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 try:
     from backend.agents.scoring_agent import score_lead as agent_score_lead
-    from backend.core.database import get_hot_leads as db_get_hot_leads, get_lead_by_id, update_lead_status_db, init_db
+    from backend.core.database import get_hot_leads, get_lead_by_id, update_lead_status_db, init_db, get_all_leads
     from backend.core.pipeline import run_pipeline as core_run_pipeline
-    from backend.integrations.smartlead import get_campaign_stats as sl_get_campaign_stats
-    from backend.integrations.hubspot import update_lead_status as hs_update_status
+    from backend.integrations.instantly import get_campaign_stats
+    from backend.integrations.hubspot import update_lead_status
 except ModuleNotFoundError:
     from agents.scoring_agent import score_lead as agent_score_lead
-    from core.database import get_hot_leads as db_get_hot_leads, get_lead_by_id, update_lead_status_db, init_db
+    from core.database import get_hot_leads, get_lead_by_id, update_lead_status_db, init_db, get_all_leads
     from core.pipeline import run_pipeline as core_run_pipeline
-    from integrations.smartlead import get_campaign_stats as sl_get_campaign_stats
-    from integrations.hubspot import update_lead_status as hs_update_status
+    from integrations.instantly import get_campaign_stats
+    from integrations.hubspot import update_lead_status
 
-# Initialize MCP Server
 mcp = FastMCP("SalesIntelligenceMCP")
-
-# Ensure database tables exist
 init_db()
 
 
 @mcp.tool()
-def run_pipeline(industry: str = "SaaS", employee_range: str = "50-200", max_leads: int = 3) -> str:
+def run_pipeline(
+    industry: str = "SaaS",
+    employee_range: str = "50-200",
+    max_leads: int = 3
+) -> str:
     """
-    Triggers the full AI Sales Intelligence Pipeline:
-    Discovers prospects, scores them (0-100), executes deep research,
-    generates 3-email sequences with evals/guardrails, and pushes to Smartlead + HubSpot.
+    Triggers the full AI Sales Intelligence Pipeline.
+    Discovers leads, scores them 0-100, runs 3-agent deep research,
+    generates 3-email sequences with evals, pushes to Instantly and HubSpot.
     """
     icp = {
         "industry": industry,
@@ -46,7 +46,7 @@ def run_pipeline(industry: str = "SaaS", employee_range: str = "50-200", max_lea
         "warm_count": result.get("warm_count"),
         "cold_count": result.get("cold_count"),
         "sequenced_count": result.get("sequenced_count"),
-        "smartlead_campaign_id": result.get("smartlead_campaign_id"),
+        "instantly_campaign_id": result.get("instantly_campaign_id"),
         "leads_preview": [
             {
                 "name": l.get("name"),
@@ -61,12 +61,20 @@ def run_pipeline(industry: str = "SaaS", employee_range: str = "50-200", max_lea
 
 
 @mcp.tool()
-def score_lead(name: str, title: str, company: str, website: str = "", technographics: list[str] = None, intent_signals: list[str] = None) -> str:
+def score_lead(
+    name: str,
+    title: str,
+    company: str,
+    website: str = "",
+    technographics: list[str] = None,
+    intent_signals: list[str] = None
+) -> str:
     """
-    Evaluates a single lead profile across 5 dimensions (ICP fit, Growth, Tech Stack, Intent, Engagement).
-    Returns score (0-100), Tier (Hot / Warm / Cold), and structured reasoning per dimension.
+    Scores a single lead across 5 dimensions — ICP fit, company growth,
+    tech stack match, intent signals, engagement potential.
+    Returns score 0-100, tier (Hot/Warm/Cold), and reasoning per dimension.
     """
-    lead_input = {
+    lead = {
         "name": name,
         "title": title,
         "company": company,
@@ -74,46 +82,47 @@ def score_lead(name: str, title: str, company: str, website: str = "", technogra
         "technographics": technographics or [],
         "intent_signals": intent_signals or []
     }
-    scored = agent_score_lead(lead_input)
+    result = agent_score_lead(lead)
     return json.dumps({
-        "name": scored.get("name"),
-        "company": scored.get("company"),
-        "score": scored.get("score"),
-        "score_tier": scored.get("score_tier"),
-        "scoring_breakdown": scored.get("scoring_breakdown"),
-        "summary_reasoning": scored.get("summary_reasoning")
+        "name": result.get("name"),
+        "company": result.get("company"),
+        "score": result.get("score"),
+        "score_tier": result.get("score_tier"),
+        "scoring_breakdown": result.get("scoring_breakdown"),
     }, indent=2)
 
 
 @mcp.tool()
-def get_hot_leads(limit: int = 10) -> str:
+def get_hot_leads_tool(limit: int = 10) -> str:
     """
-    Fetches the highest-scoring Hot leads from the database with their generated 3-email sequences and research dossiers.
+    Fetches the top Hot leads from the database with their
+    3-email sequences and research reports.
     """
-    hot = db_get_hot_leads(limit=limit)
-    return json.dumps(hot, indent=2)
+    leads = get_hot_leads(limit=limit)
+    return json.dumps(leads, indent=2, default=str)
 
 
 @mcp.tool()
-def get_campaign_stats(campaign_id: str = "") -> str:
+def get_campaign_stats_tool(campaign_id: str = "") -> str:
     """
-    Fetches outbound campaign performance stats from Smartlead (sent count, open rate %, reply rate %, bounce rate %).
+    Fetches outbound campaign performance from Instantly —
+    sent count, open rate, reply rate, bounce rate.
     """
-    stats = sl_get_campaign_stats(campaign_id or None)
+    stats = get_campaign_stats(campaign_id or None)
     return json.dumps(stats, indent=2)
 
 
 @mcp.tool()
-def update_lead_status(lead_id: str, status: str) -> str:
+def update_lead_status_tool(lead_id: str, status: str) -> str:
     """
-    Updates the status of a lead across both the database and HubSpot CRM (e.g. 'CONNECTED', 'REPLIED', 'UNQUALIFIED').
+    Updates lead status in both the database and HubSpot CRM.
+    Valid statuses: NEW, CONNECTED, REPLIED, UNQUALIFIED, BAD_TIMING
     """
     db_ok = update_lead_status_db(lead_id, status)
-    lead_obj = get_lead_by_id(lead_id)
+    lead = get_lead_by_id(lead_id)
     hs_ok = False
-    if lead_obj and lead_obj.get("contact_id"):
-        hs_ok = hs_update_status(lead_obj["contact_id"], status)
-    
+    if lead and lead.get("contact_id"):
+        hs_ok = update_lead_status(lead["contact_id"], status)
     return json.dumps({
         "success": db_ok,
         "lead_id": lead_id,
@@ -124,5 +133,11 @@ def update_lead_status(lead_id: str, status: str) -> str:
 
 
 if __name__ == "__main__":
-    print("Starting FastMCP Sales Intelligence Server...")
+    print("Starting SalesIntelligence MCP Server...", flush=True)
+    print("5 tools available:", flush=True)
+    print("  - run_pipeline", flush=True)
+    print("  - score_lead", flush=True)
+    print("  - get_hot_leads_tool", flush=True)
+    print("  - get_campaign_stats_tool", flush=True)
+    print("  - update_lead_status_tool", flush=True)
     mcp.run()

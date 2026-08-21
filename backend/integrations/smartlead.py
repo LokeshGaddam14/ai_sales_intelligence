@@ -1,35 +1,34 @@
 import httpx
 import uuid
-import os
 
 try:
     from backend.core.config import SMARTLEAD_API_KEY
 except ModuleNotFoundError:
     from core.config import SMARTLEAD_API_KEY
 
-SMARTLEAD_BASE_URL = "https://server.smartlead.ai/api/v1"
+
+SMARTLEAD_BASE = "https://server.smartlead.ai/api/v1"
 
 
-def _get_api_key():
-    return SMARTLEAD_API_KEY or os.getenv("SMARTLEAD_API_KEY", "")
+def _mock_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
 
-def create_campaign(name: str, schedule: dict = None) -> str:
-    """
-    Creates a new outbound campaign in Smartlead with 3-email cadence settings.
-    Returns campaign_id.
-    """
-    api_key = _get_api_key()
-    if not api_key or "your_smartlead" in api_key:
-        mock_id = f"sl_camp_{uuid.uuid4().hex[:8]}"
-        print(f"Smartlead API key not active — generated mock Campaign ID: {mock_id}")
+def _key_missing() -> bool:
+    return not SMARTLEAD_API_KEY or "your_smartlead" in SMARTLEAD_API_KEY
+
+
+def create_campaign(name: str) -> str:
+    if _key_missing():
+        mock_id = _mock_id("sl_camp")
+        print(f"  Smartlead key not set — mock campaign ID: {mock_id}")
         return mock_id
 
     try:
-        url = f"{SMARTLEAD_BASE_URL}/campaigns/create?api_key={api_key}"
+        url = f"{SMARTLEAD_BASE}/campaigns/create?api_key={SMARTLEAD_API_KEY}"
         payload = {
             "name": name,
-            "schedule": schedule or {
+            "schedule": {
                 "timezone": "America/New_York",
                 "days": [1, 2, 3, 4, 5],
                 "start_hour": "09:00",
@@ -39,138 +38,97 @@ def create_campaign(name: str, schedule: dict = None) -> str:
         }
         res = httpx.post(url, json=payload, timeout=12)
         if res.status_code in [200, 201]:
-            camp_id = str(res.json().get("id", ""))
-            print(f"Smartlead campaign created: {camp_id}")
-            return camp_id
+            campaign_id = str(res.json().get("id", ""))
+            print(f"  Smartlead campaign created: {campaign_id}")
+            return campaign_id
         else:
-            print(f"Smartlead campaign creation failed ({res.status_code}): {res.text}")
-            return f"sl_camp_{uuid.uuid4().hex[:8]}"
+            print(f"  Smartlead campaign failed ({res.status_code}): {res.text}")
+            return _mock_id("sl_camp")
     except Exception as e:
-        print(f"Smartlead exception: {e}")
-        return f"sl_camp_{uuid.uuid4().hex[:8]}"
+        print(f"  Smartlead exception: {e}")
+        return _mock_id("sl_camp")
 
 
 def add_lead_to_campaign(campaign_id: str, lead: dict, sequence: list) -> str:
-    """
-    Enrolls lead into Smartlead campaign and attaches the 3-email sequence.
-    Returns lead_id.
-    """
-    api_key = _get_api_key()
-    if not api_key or "your_smartlead" in api_key:
-        mock_lead_id = f"sl_lead_{uuid.uuid4().hex[:8]}"
-        print(f"Smartlead lead enrolled (Mock ID: {mock_lead_id}) for {lead.get('email')}")
-        return mock_lead_id
+    if _key_missing():
+        mock_id = _mock_id("sl_lead")
+        print(f"  Smartlead key not set — mock lead ID: {mock_id}")
+        return mock_id
 
     try:
-        url = f"{SMARTLEAD_BASE_URL}/campaigns/{campaign_id}/leads?api_key={api_key}"
-        name_parts = (lead.get("name") or "").split()
-        first_name = name_parts[0] if name_parts else ""
-        last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else ""
-
-        # Extract sequence body text for custom fields or sequences
-        custom_vars = {
-            "email_1_subject": sequence[0]["subject"] if len(sequence) > 0 else "",
-            "email_1_body": sequence[0]["body"] if len(sequence) > 0 else "",
-            "email_2_subject": sequence[1]["subject"] if len(sequence) > 1 else "",
-            "email_2_body": sequence[1]["body"] if len(sequence) > 1 else "",
-            "email_3_subject": sequence[2]["subject"] if len(sequence) > 2 else "",
-            "email_3_body": sequence[2]["body"] if len(sequence) > 2 else "",
-            "lead_score": str(lead.get("score", 0)),
-            "score_tier": lead.get("score_tier", "Hot"),
-            "company_summary": lead.get("company_summary", "")
-        }
-
+        # Step 1 — add lead to campaign
+        url = f"{SMARTLEAD_BASE}/campaigns/{campaign_id}/leads?api_key={SMARTLEAD_API_KEY}"
         payload = {
-            "lead_list": [
-                {
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "email": lead.get("email"),
-                    "company_name": lead.get("company"),
-                    "website": lead.get("website"),
-                    "linkedin_profile": lead.get("linkedin"),
-                    "custom_fields": custom_vars
+            "lead_list": [{
+                "email": lead.get("email", ""),
+                "first_name": lead.get("name", "").split()[0],
+                "last_name": " ".join(lead.get("name", "").split()[1:]),
+                "company_name": lead.get("company", ""),
+                "linkedin_profile": lead.get("linkedin", ""),
+                "custom_fields": {
+                    "title": lead.get("title", ""),
+                    "score": str(lead.get("score", 0)),
+                    "tier": lead.get("score_tier", "")
                 }
+            }]
+        }
+        res = httpx.post(url, json=payload, timeout=12)
+
+        if res.status_code not in [200, 201]:
+            print(f"  Smartlead add lead failed ({res.status_code}): {res.text}")
+            return _mock_id("sl_lead")
+
+        lead_id = str(res.json().get("id", _mock_id("sl_lead")))
+
+        # Step 2 — attach email sequence
+        seq_url = f"{SMARTLEAD_BASE}/campaigns/{campaign_id}/sequences?api_key={SMARTLEAD_API_KEY}"
+        seq_payload = {
+            "sequences": [
+                {
+                    "seq_number": email["step"],
+                    "seq_delay_details": {"delay_in_days": email["day"]},
+                    "subject": email["subject"],
+                    "email_body": email["body"]
+                }
+                for email in sequence
             ]
         }
+        httpx.post(seq_url, json=seq_payload, timeout=12)
+        print(f"  Lead added to Smartlead campaign. Lead ID: {lead_id}")
+        return lead_id
 
-        res = httpx.post(url, json=payload, timeout=12)
-        if res.status_code in [200, 201]:
-            print(f"Lead {lead.get('email')} successfully pushed to Smartlead campaign {campaign_id}")
-            return f"sl_lead_{uuid.uuid4().hex[:8]}"
-        else:
-            print(f"Smartlead add lead error: {res.status_code} - {res.text}")
-            return f"sl_lead_{uuid.uuid4().hex[:8]}"
     except Exception as e:
-        print(f"Smartlead add lead exception: {e}")
-        return f"sl_lead_{uuid.uuid4().hex[:8]}"
+        print(f"  Smartlead exception: {e}")
+        return _mock_id("sl_lead")
 
 
 def get_campaign_stats(campaign_id: str = None) -> dict:
-    """
-    Fetches campaign performance stats (sent, opened, replied, bounced, rates).
-    """
-    api_key = _get_api_key()
-    if not api_key or "your_smartlead" in api_key or not campaign_id or campaign_id.startswith("sl_camp_"):
-        # Realistic mock metrics for demo / local testing
+    if _key_missing():
         return {
-            "campaign_id": campaign_id or "sl_demo_master",
-            "campaign_name": "Q3 RevOps & SDR Outbound - SaaS ICP",
-            "status": "ACTIVE",
-            "total_leads": 28,
-            "sent_count": 28,
-            "open_count": 19,
-            "reply_count": 7,
-            "bounce_count": 1,
-            "open_rate_pct": 67.9,
-            "reply_rate_pct": 25.0,
-            "bounce_rate_pct": 3.6,
-            "interested_replies": 5
+            "campaign_id": campaign_id or "mock",
+            "sent": 0,
+            "opened": 0,
+            "replied": 0,
+            "bounced": 0,
+            "open_rate": 0,
+            "reply_rate": 0
         }
 
     try:
-        url = f"{SMARTLEAD_BASE_URL}/campaigns/{campaign_id}/analytics?api_key={api_key}"
-        res = httpx.get(url, timeout=10)
+        url = f"{SMARTLEAD_BASE}/campaigns/{campaign_id}/analytics?api_key={SMARTLEAD_API_KEY}"
+        res = httpx.get(url, timeout=12)
         if res.status_code == 200:
             data = res.json()
             sent = data.get("sent_count", 0)
-            opened = data.get("open_count", 0)
-            replied = data.get("reply_count", 0)
-            bounced = data.get("bounce_count", 0)
             return {
                 "campaign_id": campaign_id,
-                "status": data.get("status", "ACTIVE"),
-                "total_leads": data.get("total_leads", 0),
-                "sent_count": sent,
-                "open_count": opened,
-                "reply_count": replied,
-                "bounce_count": bounced,
-                "open_rate_pct": round((opened / sent * 100), 1) if sent > 0 else 0.0,
-                "reply_rate_pct": round((replied / sent * 100), 1) if sent > 0 else 0.0,
-                "bounce_rate_pct": round((bounced / sent * 100), 1) if sent > 0 else 0.0
+                "sent": sent,
+                "opened": data.get("open_count", 0),
+                "replied": data.get("reply_count", 0),
+                "bounced": data.get("bounce_count", 0),
+                "open_rate": round(data.get("open_count", 0) / sent * 100, 1) if sent else 0,
+                "reply_rate": round(data.get("reply_count", 0) / sent * 100, 1) if sent else 0
             }
-        return get_campaign_stats(None)
+        return {"campaign_id": campaign_id, "error": res.text}
     except Exception as e:
-        print(f"Smartlead stats fetch exception: {e}")
-        return get_campaign_stats(None)
-
-
-def setup_reply_webhook(webhook_url: str) -> bool:
-    """
-    Configures Smartlead webhook to push replies to our FastAPI endpoint.
-    """
-    api_key = _get_api_key()
-    if not api_key or "your_smartlead" in api_key:
-        print(f"Registered mock webhook callback URL: {webhook_url}")
-        return True
-    try:
-        url = f"{SMARTLEAD_BASE_URL}/webhooks?api_key={api_key}"
-        payload = {
-            "url": webhook_url,
-            "event_type": "EMAIL_REPLIED"
-        }
-        res = httpx.post(url, json=payload, timeout=10)
-        return res.status_code in [200, 201]
-    except Exception as e:
-        print(f"Webhook setup error: {e}")
-        return False
+        return {"campaign_id": campaign_id, "error": str(e)}

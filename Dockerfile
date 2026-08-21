@@ -2,23 +2,10 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Install Python dependencies
-COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install --no-cache-dir -r /app/backend/requirements.txt
-
-# Copy backend and tests
-COPY backend /app/backend
-COPY tests /app/tests
-COPY .env /app/.env
-
-ENV PYTHONUNBUFFERED=1
-ENV PORT=8000
+COPY backend/ ./backend/
 
 EXPOSE 8000
 

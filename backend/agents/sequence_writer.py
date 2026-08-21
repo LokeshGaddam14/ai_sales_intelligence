@@ -1,245 +1,179 @@
 import json
+import sys
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
 
 try:
-    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, FAST_GROQ_MODEL, GROQ_REQUEST_TIMEOUT, MAX_REWRITE_ATTEMPTS, EVAL_PASS_SCORE
-    from backend.agents.eval_agent import evaluate_email, count_words
+    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL
+    from backend.agents.eval_agent import evaluate_email
 except ModuleNotFoundError:
-    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, FAST_GROQ_MODEL, GROQ_REQUEST_TIMEOUT, MAX_REWRITE_ATTEMPTS, EVAL_PASS_SCORE
-    from agents.eval_agent import evaluate_email, count_words
+    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL
+    from agents.eval_agent import evaluate_email
+
+MAX_REWRITE_ATTEMPTS = 2
+EVAL_PASS_SCORE = 70
 
 
 def get_llm():
-    if not GROQ_API_KEY:
-        return None
-    try:
-        return ChatGroq(api_key=GROQ_API_KEY, model=DEFAULT_GROQ_MODEL, temperature=0.3, request_timeout=GROQ_REQUEST_TIMEOUT)
-    except Exception as e:
-        print(f"Error initializing ChatGroq in sequence writer: {e}")
-        return None
+    return ChatGroq(
+        api_key=GROQ_API_KEY,
+        model=DEFAULT_GROQ_MODEL,
+        temperature=0.3
+    )
 
 
-def generate_single_email_draft(step: int, lead: dict) -> dict:
-    name = (lead.get("name") or "there").split()[0]
-    company = lead.get("company", "your team")
-    title = lead.get("title", "")
-    hook = lead.get("personalization_hook", f"your focus as {title}")
-    proof = lead.get("synthesized_report", {}).get("resonance_proof_point", "helping B2B SaaS teams lift pipeline velocity by 3x")
+def write_single_email(step: int, lead: dict, feedback: str = "") -> dict:
+    name = lead.get("name", "there").split()[0]
+    company = lead.get("company", "your company")
+    synthesized = lead.get("synthesized_report", {})
+    hook = synthesized.get("personalization_hook", "")
+    pain = synthesized.get("primary_pain_point", "")
+    proof = synthesized.get("resonance_proof_point", "")
+    angle = synthesized.get("recommended_angle", "")
 
-    llm = None if lead.get("disable_llm") else get_llm()
-    if not llm:
-        if step == 1:
-            return {
-                "step": 1,
-                "type": "pattern_interrupt",
-                "day": 1,
-                "subject": f"quick thought on {company}'s revenue workflow",
-                "body": f"Hi {name},\n\nNoticed {company}'s recent growth signals and your focus as {title}.\n\nGiven the focus on SDR efficiency, are you currently evaluating automated lead scoring to prioritize outbound?\n\nBest,\nAlex",
-                "preview": f"Noticed {company}'s recent growth signals..."
-            }
-        elif step == 2:
-            return {
-                "step": 2,
-                "type": "value_proof",
-                "day": 3,
-                "subject": f"how a peer SaaS team lifted pipeline 3.4x",
-                "body": f"Hi {name},\n\nFollowing up on my note. We recently helped a high-growth SaaS team automate multi-agent lead research, saving 15 hours weekly per SDR while boosting qualified meetings by 40%.\n\nOpen to seeing the 2-minute breakdown?\n\nBest,\nAlex",
-                "preview": "We recently helped a high-growth SaaS team..."
-            }
-        else:
-            return {
-                "step": 3,
-                "type": "breakup",
-                "day": 7,
-                "subject": f"closing the loop for {company}",
-                "body": f"Hi {name},\n\nLast note from me. If optimizing outbound intelligence isn't a priority for {company} this quarter, no worries at all.\n\nWish you and the team continued momentum.\n\nBest,\nAlex",
-                "preview": "Last note from me. If optimizing outbound..."
-            }
-
-    step_instructions = {
-        1: """Step 1 — Pattern Interrupt (Day 1 Send):
-- Hyper-specific observation referencing their recent news, tech stack, or role mandate.
-- ZERO sales pitch, ZERO brochure language.
-- Under 60 words total.
-- Exactly one low-friction question at the end.""",
-        2: """Step 2 — Value Proof (Day 3 Send):
-- Reference a tangible outcome, case study, or metric relevant to their pain points.
-- Soft, respectful CTA (e.g. 'Worth a 2-minute look?' or 'Would this be relevant to explore?').
-- Under 80 words total.""",
-        3: """Step 3 — Breakup (Day 7 Send):
-- Short, human, graceful exit.
-- 'Last one from me — if timing is off, no worries.'
-- Under 40 words total."""
+    templates = {
+        1: {
+            "type": "pattern_interrupt",
+            "day": 1,
+            "instructions": f"""Write Email 1 — Pattern Interrupt.
+Rules:
+- Reference the personalization hook naturally: {hook}
+- One specific question at the end — no pitch
+- Max 60 words in body
+- No "I hope this finds you well" or similar openers
+- Sound like a peer, not a vendor
+{f'Previous version had these issues: {feedback}. Fix them.' if feedback else ''}"""
+        },
+        2: {
+            "type": "value_proof",
+            "day": 3,
+            "instructions": f"""Write Email 2 — Value Proof.
+Rules:
+- Reference the primary pain point: {pain}
+- Include a specific result or proof point: {proof}
+- Soft CTA — "worth a quick chat?" or similar
+- Max 80 words in body
+- Follow up naturally from Email 1
+{f'Previous version had these issues: {feedback}. Fix them.' if feedback else ''}"""
+        },
+        3: {
+            "type": "breakup",
+            "day": 7,
+            "instructions": f"""Write Email 3 — Breakup email.
+Rules:
+- Short, human, no hard sell
+- Acknowledge it might not be the right time
+- Leave the door open
+- Max 40 words in body
+- One line CTA maximum
+{f'Previous version had these issues: {feedback}. Fix them.' if feedback else ''}"""
+        }
     }
 
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", """You are an elite B2B Cold Email Copywriter. Write a hyper-personalized email step according to strict instructions:
-{step_guidelines}
+    config = templates[step]
 
-Respond ONLY with raw JSON:
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", """You are an expert B2B cold email copywriter.
+{instructions}
+
+Respond ONLY in this exact JSON format:
 {{
-    "subject": "low-case engaging subject line",
-    "body": "Hi {name},\\n\\n[Email body here]\\n\\nBest,\\nAlex",
-    "preview": "First 8-12 words teaser"
+    "subject": "",
+    "body": "",
+    "preview": ""
 }}"""),
-        ("human", """Prospect: {name} ({title}) @ {company}
-Company Mandate: {summary}
-Pain Points: {pain_points}
-Personalization Hook: {hook}
-Resonance Proof Point: {proof}
-What NOT to say: {what_not_to_say}""")
+        ("human", "Write this email for: {name} at {company}")
     ])
 
-    synth = lead.get("synthesized_report", {})
-    chain = prompt | llm | StrOutputParser()
+    chain = prompt | get_llm()
+    response = chain.invoke({
+        "instructions": config["instructions"],
+        "name": name,
+        "company": company
+    })
+
     try:
-        raw = chain.invoke({
-            "step_guidelines": step_instructions.get(step, step_instructions[1]),
-            "name": name,
-            "title": title,
-            "company": company,
-            "summary": lead.get("company_summary", ""),
-            "pain_points": json.dumps(lead.get("pain_points", [])),
-            "hook": hook,
-            "proof": proof,
-            "what_not_to_say": synth.get("what_not_to_say", "Avoid generic templates")
-        })
-
-        clean_text = raw.strip()
-        if "```" in clean_text:
-            clean_text = clean_text.split("```")[1]
-            if clean_text.startswith("json"):
-                clean_text = clean_text[4:]
-            clean_text = clean_text.strip()
-
-        data = json.loads(clean_text)
-        return {
-            "step": step,
-            "type": ["pattern_interrupt", "value_proof", "breakup"][step - 1],
-            "day": [1, 3, 7][step - 1],
-            "subject": data.get("subject", f"thought for {company}"),
-            "body": data.get("body", ""),
-            "preview": data.get("preview", data.get("body", "")[:60])
+        text = response.content.strip()
+        if "```" in text:
+            text = text.split("```")[1].replace("json", "").strip()
+        draft = json.loads(text)
+    except Exception as e:
+        print(f"  Email parse error: {e}")
+        draft = {
+            "subject": f"quick thought for {company}",
+            "body": f"Hi {name}, saw something relevant to {company}. Worth a quick chat?",
+            "preview": f"Thought this might be relevant..."
         }
-    except Exception as e:
-        print(f"Error drafting email step {step}: {e}")
-        # fallback
-        return generate_single_email_draft(step, {**lead, "disable_llm": True})
 
-
-def rewrite_email_with_guardrail(email: dict, eval_result: dict, step: int, lead: dict) -> dict:
-    """
-    Auto-rewrites an email incorporating diagnostic feedback from the evaluation judge.
-    """
-    print(f"    [Guardrail Triggered] Rewriting Step {step} (Score: {eval_result.get('score')}/100)...")
-    llm = get_llm()
-    if not llm:
-        return email
-
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", """You are a Master Copywriting Editor. The previous email draft failed quality evaluation.
-Rewrite the email to fix all issues highlighted in the critique while keeping the core message strong.
-
-Critique & Rules to follow:
-{critique}
-
-Respond ONLY with valid JSON:
-{{
-    "subject": "...",
-    "body": "Hi {name},\\n\\n...",
-    "preview": "..."
-}}"""),
-        ("human", """Prospect: {name} @ {company} ({title})
-Previous Email Draft:
-Subject: {subject}
-Body:
-{body}""")
-    ])
-
-    chain = prompt | llm | StrOutputParser()
-    try:
-        raw = chain.invoke({
-            "critique": eval_result.get("critique", "Make it shorter and more personalized."),
-            "name": (lead.get("name") or "there").split()[0],
-            "company": lead.get("company", ""),
-            "title": lead.get("title", ""),
-            "subject": email.get("subject", ""),
-            "body": email.get("body", "")
-        })
-        clean = raw.strip()
-        if "```" in clean:
-            clean = clean.split("```")[1]
-            if clean.startswith("json"):
-                clean = clean[4:]
-            clean = clean.strip()
-        updated = json.loads(clean)
-        email["subject"] = updated.get("subject", email["subject"])
-        email["body"] = updated.get("body", email["body"])
-        email["preview"] = updated.get("preview", email["preview"])
-    except Exception as e:
-        print(f"Rewrite error: {e}")
-
-    return email
+    return {
+        "step": step,
+        "type": config["type"],
+        "day": config["day"],
+        "subject": draft.get("subject", ""),
+        "body": draft.get("body", ""),
+        "preview": draft.get("preview", "")
+    }
 
 
 def generate_sequence(lead: dict) -> dict:
     """
-    Generates a full 3-email sequence with eval verification and auto-rewrite guardrails.
+    Generates a 3-email sequence with eval checking and auto-rewrite guardrail.
     """
-    print(f"\n=== [AGENT 4 & 5] SEQUENCE WRITER & EVAL AGENT ===")
-    print(f"Drafting 3-email sequence for: {lead.get('name')} @ {lead.get('company')}")
-
+    print(f"\n  Writing 3-email sequence for {lead.get('name')} @ {lead.get('company')}")
     sequence = []
-    total_eval_score = 0
-    total_rewrites = 0
 
-    for step_num in [1, 2, 3]:
-        # 1. Generate initial draft
-        email = generate_single_email_draft(step_num, lead)
-        
-        # 2. Run initial eval
-        eval_result = evaluate_email(email, step_num, lead)
-        rewrites_done = 0
+    for step in [1, 2, 3]:
+        print(f"  Writing Email {step}...")
+        feedback = ""
+        email = None
 
-        # 3. Guardrail Loop: Auto-rewrite if score < EVAL_PASS_SCORE (max 2 attempts)
-        while not eval_result.get("passed", False) and rewrites_done < MAX_REWRITE_ATTEMPTS:
-            rewrites_done += 1
-            total_rewrites += 1
-            email = rewrite_email_with_guardrail(email, eval_result, step_num, lead)
-            eval_result = evaluate_email(email, step_num, lead)
+        for attempt in range(MAX_REWRITE_ATTEMPTS + 1):
+            draft = write_single_email(step, lead, feedback)
+            eval_result = evaluate_email(draft)
+            draft["eval_score"] = eval_result["eval_score"]
+            draft["eval_feedback"] = eval_result["feedback"]
 
-        email["eval"] = eval_result
-        email["rewrites_count"] = rewrites_done
+            if eval_result["passed"]:
+                print(f"  Email {step} passed eval — score: {eval_result['eval_score']}/100")
+                email = draft
+                break
+            else:
+                feedback = eval_result["feedback"]
+                if attempt < MAX_REWRITE_ATTEMPTS:
+                    print(f"  Email {step} failed eval ({eval_result['eval_score']}/100) — rewriting. Issue: {feedback}")
+                else:
+                    print(f"  Email {step} flagged for manual review after {MAX_REWRITE_ATTEMPTS} attempts")
+                    draft["flagged"] = True
+                    email = draft
+
         sequence.append(email)
-        total_eval_score += eval_result.get("score", 0)
-        
-        print(f"  Step {step_num} ({email['type']}): Eval Score = {eval_result.get('score')}/100 | Rewrites = {rewrites_done}")
 
-    avg_score = round(total_eval_score / 3, 1)
-    print(f"Sequence generated successfully! Average Eval Score: {avg_score}/100\n")
-
-    return {
-        **lead,
-        "email_sequence": sequence,
-        "avg_eval_score": avg_score,
-        "eval_breakdown": {
-            "avg_score": avg_score,
-            "total_rewrites": total_rewrites,
-            "step_scores": [s["eval"].get("score", 0) for s in sequence]
-        }
-    }
+    return {**lead, "email_sequence": sequence}
 
 
 if __name__ == "__main__":
-    sample = {
-        "name": "Sarah Jenkins",
-        "title": "VP of Revenue Operations",
-        "company": "Veloce Cloud",
-        "personalization_hook": "Veloce Cloud's recent sales team expansion",
-        "company_summary": "Veloce Cloud provides enterprise cloud orchestration solutions.",
-        "pain_points": ["Manual SDR research bottlenecks", "Fragmented CRM data"]
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
+    test_lead = {
+        "name": "Crawford How",
+        "title": "Sales Representative",
+        "company": "Vendella",
+        "synthesized_report": {
+            "personalization_hook": "Congrats on driving Vendella's 97% in-stock guarantee forward — your knack for turning that reliability into closed deals is impressive.",
+            "primary_pain_point": "Lack of real-time inventory visibility that slows quoting.",
+            "resonance_proof_point": "Teams like yours cut quoting time by 60% using automated workflows.",
+            "recommended_angle": "Position as a sales-enablement partner that plugs into their portal."
+        }
     }
-    res = generate_sequence(sample)
-    print(json.dumps(res.get("email_sequence"), indent=2))
+
+    result = generate_sequence(test_lead)
+
+    print("\n--- 3-EMAIL SEQUENCE ---")
+    for email in result["email_sequence"]:
+        print(f"\nEmail {email['step']} ({email['type']}) — Day {email['day']}")
+        print(f"Subject: {email['subject']}")
+        print(f"Eval Score: {email['eval_score']}/100")
+        print(f"Body:\n{email['body']}")

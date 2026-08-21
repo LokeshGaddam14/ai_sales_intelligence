@@ -9,3 +9,5 @@ dist/
 build/
 node_modules/
 .pytest_cache/
+salesintelligence/
+sales_intelligence_project.zip

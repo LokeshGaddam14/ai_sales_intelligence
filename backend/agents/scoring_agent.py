@@ -1,201 +1,142 @@
 import json
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
 
 try:
-    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, FAST_GROQ_MODEL, GROQ_REQUEST_TIMEOUT, SCORING_THRESHOLDS, DEFAULT_ICP
+    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, SCORING_THRESHOLDS
 except ModuleNotFoundError:
-    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, FAST_GROQ_MODEL, GROQ_REQUEST_TIMEOUT, SCORING_THRESHOLDS, DEFAULT_ICP
+    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, SCORING_THRESHOLDS
 
 
 def get_llm():
-    if not GROQ_API_KEY:
-        return None
-    try:
-        return ChatGroq(api_key=GROQ_API_KEY, model=DEFAULT_GROQ_MODEL, temperature=0.2, request_timeout=GROQ_REQUEST_TIMEOUT)
-    except Exception as e:
-        print(f"Error initializing ChatGroq in scoring agent: {e}")
-        return None
+    return ChatGroq(
+        api_key=GROQ_API_KEY,
+        model=DEFAULT_GROQ_MODEL,
+        temperature=0.1
+    )
 
 
-def calculate_tier(total_score: int) -> str:
-    if total_score >= SCORING_THRESHOLDS.get("HOT_MIN", 75):
+def calculate_tier(score: int) -> str:
+    if score >= SCORING_THRESHOLDS["HOT_MIN"]:
         return "Hot"
-    elif total_score >= SCORING_THRESHOLDS.get("WARM_MIN", 50):
+    elif score >= SCORING_THRESHOLDS["WARM_MIN"]:
         return "Warm"
     else:
         return "Cold"
 
 
-def heuristic_lead_scoring(lead: dict, icp: dict = None) -> dict:
-    """
-    Deterministic rule-based fallback if LLM is unavailable.
-    """
-    icp = icp or DEFAULT_ICP
-    title = (lead.get("title") or "").lower()
-    company = lead.get("company", "")
-    technographics = lead.get("technographics", [])
-    intent_signals = lead.get("intent_signals", [])
-
-    # 1. ICP Fit (0-20)
-    icp_score = 10
-    if any(k in title for k in ["head of", "vp", "director", "cro", "founder", "chief"]):
-        icp_score = 18
-    elif any(k in title for k in ["manager", "lead", "engineer"]):
-        icp_score = 14
-
-    # 2. Company Growth Signals (0-20)
-    growth_score = 12
-    if any("fund" in s.lower() or "expand" in s.lower() or "hir" in s.lower() for s in intent_signals):
-        growth_score = 18
-
-    # 3. Tech Stack Match (0-20)
-    tech_score = min(20, max(8, len(technographics) * 5))
-
-    # 4. Intent Signals (0-20)
-    intent_score = 10
-    if any("evaluat" in s.lower() or "intent" in s.lower() or "sdr" in s.lower() for s in intent_signals):
-        intent_score = 19
-    elif intent_signals:
-        intent_score = 15
-
-    # 5. Engagement Potential (0-20)
-    eng_score = 12
-    if any(c in title for c in ["vp", "cro", "founder", "ceo", "chief", "director"]):
-        eng_score = 19
-    elif "manager" in title:
-        eng_score = 13
-
-    total = icp_score + growth_score + tech_score + intent_score + eng_score
-    total = min(100, max(0, total))
-    tier = calculate_tier(total)
-
-    return {
-        "score": total,
-        "score_tier": tier,
-        "scoring_breakdown": {
-            "icp_fit": {"score": icp_score, "reasoning": f"Title '{lead.get('title')}' evaluated against ICP criteria."},
-            "growth_signals": {"score": growth_score, "reasoning": "Detected relevant team expansion or funding velocity."},
-            "tech_stack_match": {"score": tech_score, "reasoning": f"Tool stack matches modern SaaS ecosystem: {', '.join(technographics)}"},
-            "intent_signals": {"score": intent_score, "reasoning": f"Observed intent signals: {'; '.join(intent_signals)}"},
-            "engagement_potential": {"score": eng_score, "reasoning": f"Decision-maker level for role {lead.get('title')}."}
-        },
-        "summary_reasoning": f"Assigned {tier} tier ({total}/100) based on role seniority, active intent signals, and CRM/sales tooling alignment."
-    }
-
-
 def score_lead(lead: dict, icp: dict = None) -> dict:
     """
-    Evaluates lead profile across 5 dimensions and returns 0-100 score + tier + reasoning.
+    Scores a lead on 5 dimensions (0-20 each = 0-100 total):
+    1. ICP Fit — does title + company match our target?
+    2. Company Growth — hiring, expansion, funding signals?
+    3. Tech Stack Match — do they use tools we complement?
+    4. Intent Signals — buying intent indicators?
+    5. Engagement Potential — seniority, decision-making power?
     """
-    icp = icp or DEFAULT_ICP
-    print(f"\n=== [AGENT 2] LEAD SCORING AGENT ===")
-    print(f"Evaluating: {lead.get('name')} | {lead.get('title')} @ {lead.get('company')}")
-
-    llm = get_llm()
-    if not llm:
-        print("Using deterministic fallback scorer...")
-        result = heuristic_lead_scoring(lead, icp)
-        return {**lead, **result}
+    print(f"  Scoring: {lead.get('name')} @ {lead.get('company')}")
 
     prompt = ChatPromptTemplate.from_messages([
-        ("system", """You are an elite B2B Sales Lead Scoring AI.
-Analyze the prospect profile against the target ICP and evaluate across exactly 5 dimensions:
-1. icp_fit (0-20): Alignment with target industry, company size, and persona.
-2. growth_signals (0-20): Evidence of hiring, funding, recent product launches, expansion.
-3. tech_stack_match (0-20): Complementary sales/marketing/data stack tools.
-4. intent_signals (0-20): Buying signals, LinkedIn discussions, pain point indicators.
-5. engagement_potential (0-20): Authority, budget ownership, and responsiveness likelihood.
+        ("system", """You are a GTM lead scoring specialist.
+Score this lead on exactly 5 dimensions, each 0-20 points.
 
-Total score is the sum (0-100).
-Tier rules:
-- 75-100: Hot
-- 50-74: Warm
-- 0-49: Cold
+Dimensions:
+1. ICP Fit (0-20): Does their title and company match a B2B SaaS GTM target?
+2. Company Growth (0-20): Any signals of growth, hiring, funding, or expansion?
+3. Tech Stack Match (0-20): Do their tools suggest they need GTM automation?
+4. Intent Signals (0-20): Evidence of active buying intent or pain?
+5. Engagement Potential (0-20): Are they senior enough to make or influence decisions?
 
-You MUST return ONLY valid, raw JSON matching this schema:
+Respond ONLY in this exact JSON format:
 {{
-    "score": 85,
-    "score_tier": "Hot",
-    "scoring_breakdown": {{
-        "icp_fit": {{"score": 18, "reasoning": "..."}},
-        "growth_signals": {{"score": 17, "reasoning": "..."}},
-        "tech_stack_match": {{"score": 16, "reasoning": "..."}},
-        "intent_signals": {{"score": 18, "reasoning": "..."}},
-        "engagement_potential": {{"score": 16, "reasoning": "..."}}
-    }},
-    "summary_reasoning": "Concise 2-sentence executive summary of why this lead is Hot/Warm/Cold."
+    "icp_fit": {{"score": 0, "reason": ""}},
+    "company_growth": {{"score": 0, "reason": ""}},
+    "tech_stack_match": {{"score": 0, "reason": ""}},
+    "intent_signals": {{"score": 0, "reason": ""}},
+    "engagement_potential": {{"score": 0, "reason": ""}},
+    "total_score": 0,
+    "summary_reasoning": ""
 }}"""),
-        ("human", """Target ICP:
-{icp}
-
-Prospect Data:
-Name: {name}
+        ("human", """Lead name: {name}
 Title: {title}
 Company: {company}
 Website: {website}
-LinkedIn: {linkedin}
-Technographics: {technographics}
-Intent Signals: {intent_signals}
-Additional Context: {context}""")
+Tech stack: {technographics}
+Intent signals: {intent_signals}
+Target ICP: {icp}""")
     ])
 
-    chain = prompt | llm | StrOutputParser()
+    chain = prompt | get_llm()
+
+    response = chain.invoke({
+        "name": lead.get("name", ""),
+        "title": lead.get("title", ""),
+        "company": lead.get("company", ""),
+        "website": lead.get("website", ""),
+        "technographics": json.dumps(lead.get("technographics", [])),
+        "intent_signals": json.dumps(lead.get("intent_signals", [])),
+        "icp": json.dumps(icp or {"industry": "SaaS", "employee_range": "50-200"})
+    })
 
     try:
-        raw_response = chain.invoke({
-            "icp": json.dumps(icp),
-            "name": lead.get("name", ""),
-            "title": lead.get("title", ""),
-            "company": lead.get("company", ""),
-            "website": lead.get("website", ""),
-            "linkedin": lead.get("linkedin", ""),
-            "technographics": json.dumps(lead.get("technographics", [])),
-            "intent_signals": json.dumps(lead.get("intent_signals", [])),
-            "context": lead.get("company_summary", "")
-        })
-
-        clean_text = raw_response.strip()
-        if "```" in clean_text:
-            parts = clean_text.split("```")
-            clean_text = parts[1]
-            if clean_text.startswith("json"):
-                clean_text = clean_text[4:]
-            clean_text = clean_text.strip()
-
-        scored_data = json.loads(clean_text)
-        
-        # Verify score math and tier consistency
-        breakdown = scored_data.get("scoring_breakdown", {})
-        computed_score = sum(
-            int(breakdown.get(dim, {}).get("score", 0))
-            for dim in ["icp_fit", "growth_signals", "tech_stack_match", "intent_signals", "engagement_potential"]
-        )
-        final_score = scored_data.get("score", computed_score)
-        if computed_score > 0 and abs(final_score - computed_score) > 5:
-            final_score = computed_score
-
-        scored_data["score"] = min(100, max(0, final_score))
-        scored_data["score_tier"] = calculate_tier(scored_data["score"])
-
-        print(f"Scored: {scored_data['score']}/100 -> Tier: {scored_data['score_tier']}")
-        return {**lead, **scored_data}
-
+        text = response.content.strip()
+        if "```" in text:
+            text = text.split("```")[1].replace("json", "").strip()
+        breakdown = json.loads(text)
     except Exception as e:
-        print(f"LLM Scoring failed ({e}), using heuristic scorer.")
-        fallback = heuristic_lead_scoring(lead, icp)
-        return {**lead, **fallback}
+        print(f"  Score parse error: {e}")
+        breakdown = {
+            "icp_fit": {"score": 10, "reason": "parse error fallback"},
+            "company_growth": {"score": 10, "reason": "parse error fallback"},
+            "tech_stack_match": {"score": 10, "reason": "parse error fallback"},
+            "intent_signals": {"score": 10, "reason": "parse error fallback"},
+            "engagement_potential": {"score": 10, "reason": "parse error fallback"},
+            "total_score": 50,
+            "summary_reasoning": "fallback score due to parse error"
+        }
+
+    total = breakdown.get("total_score", 0)
+    tier = calculate_tier(total)
+
+    print(f"  Score: {total}/100 — Tier: {tier}")
+
+    return {
+        **lead,
+        "score": total,
+        "score_tier": tier,
+        "scoring_breakdown": breakdown
+    }
 
 
 if __name__ == "__main__":
-    sample = {
-        "name": "Alex Mercer",
-        "title": "VP of Revenue Operations",
-        "company": "ScaleGrid Technologies",
-        "website": "https://scalegrid.io",
-        "technographics": ["HubSpot", "Salesforce", "Segment"],
-        "intent_signals": ["Recently raised $15M Series A", "Actively hiring SDRs", "Posted about sales automation"]
+    import sys
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+    test_lead = {
+        "name": "Crawford How",
+        "title": "Sales Representative",
+        "company": "Vendella",
+        "email": "",
+        "website": "http://www.vendella.co.nz",
+        "linkedin": "",
+        "technographics": ["Postgres", "AWS", "Stripe", "Salesforce"],
+        "intent_signals": ["Active on LinkedIn", "Recent hiring activity in sales/ops"]
     }
-    result = score_lead(sample)
-    print(json.dumps(result, indent=2))
+
+    try:
+        from backend.core.config import DEFAULT_ICP
+    except ModuleNotFoundError:
+        from core.config import DEFAULT_ICP
+    result = score_lead(test_lead, DEFAULT_ICP)
+
+    print("\n--- SCORING RESULT ---")
+    print(f"Name: {result['name']}")
+    print(f"Score: {result['score']}/100")
+    print(f"Tier: {result['score_tier']}")
+    print(f"Reasoning: {result['scoring_breakdown']['summary_reasoning']}")
+    print("\nBreakdown:")
+    for dim in ["icp_fit", "company_growth", "tech_stack_match", "intent_signals", "engagement_potential"]:
+        d = result["scoring_breakdown"].get(dim, {})
+        print(f"  {dim}: {d.get('score')}/20 — {d.get('reason')}")
