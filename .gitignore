@@ -1,0 +1,11 @@
+venv/
+.env
+__pycache__/
+*.pyc
+.chroma/
+*.db
+*.sqlite3
+dist/
+build/
+node_modules/
+.pytest_cache/
