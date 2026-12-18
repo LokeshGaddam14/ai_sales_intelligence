@@ -207,13 +207,4 @@ tests/test_agents.py::test_database_persistence PASSED                   [100%]
 ```
 
 ---
-
-## 💼 Resume Bullets
-
-```
-AI Sales Intelligence Agent | Python, LangGraph, FastAPI, Groq, FastMCP, Smartlead, HubSpot, PostgreSQL, React
-• Built an autonomous multi-agent sales intelligence platform: ICP discovery via Apollo/Apify -> 5-dimension AI lead scoring (0-100, Hot/Warm/Cold tiering) -> 3-agent LangGraph deep research graph -> 3-step personalized cold email sequence generation -> Smartlead campaign automation and HubSpot CRM synchronization.
-• Engineered Model Context Protocol (MCP) server exposing 5 tools (run_pipeline, score_lead, get_hot_leads, get_campaign_stats, update_lead_status), enabling Claude Desktop and Cursor to invoke live GTM workflows directly.
-• Implemented output quality evaluation suite & self-healing guardrail loop on all generated emails; auto-triggers rewrites for sub-70 quality scores, optimizing personalization depth, CTA clarity, and word count constraints.
-• Developed full FastAPI REST backend (10 endpoints) with Smartlead reply webhooks alongside a dark-themed React/TypeScript dashboard featuring Recharts analytics, lead scoring radar breakdown, and sequence preview drawer.
 ```
