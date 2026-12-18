@@ -3,10 +3,10 @@ import random
 from apify_client import ApifyClient
 
 try:
-    from backend.core.config import APIFY_API_KEY
+    from backend.core.config import APIFY_API_KEY, DEMO_MODE
     from backend.core.database import get_all_leads
 except ModuleNotFoundError:
-    from core.config import APIFY_API_KEY
+    from core.config import APIFY_API_KEY, DEMO_MODE
     from core.database import get_all_leads
 
 client = ApifyClient(APIFY_API_KEY) if APIFY_API_KEY else None
@@ -106,7 +106,7 @@ def build_apollo_url(industry: str, existing_companies: set) -> str:
 
 def get_mock_leads(industry: str, max_leads: int = 5) -> list[dict]:
     """
-    High-quality mock fallback for development or offline testing.
+    FICTIONAL leads for demos and offline testing only. Never shown unless DEMO_MODE=true.
     """
     config = INDUSTRY_CONFIG.get(industry, INDUSTRY_CONFIG["SaaS"])
     tools = config.get("technographics", ["HubSpot", "Postgres", "AWS"])
@@ -229,7 +229,6 @@ def discover_leads(icp: dict, max_leads: int = 5, exclude_existing: bool = True)
     ]
 
     leads = []
-    industry_tools = INDUSTRY_CONFIG.get(industry, INDUSTRY_CONFIG["SaaS"]).get("technographics", [])
 
     for item in items:
         org = item.get("organization") or {}
@@ -266,16 +265,21 @@ def discover_leads(icp: dict, max_leads: int = 5, exclude_existing: bool = True)
             "email": email,
             "website": website,
             "linkedin": item.get("linkedin_url", ""),
-            "technographics": random.sample(industry_tools, min(len(industry_tools), random.randint(2, 4))) if industry_tools else [],
-            "intent_signals": ["Active on LinkedIn", "Recent hiring activity in sales/ops"]
+            # Apollo people search does not tell us the tech stack or buying intent.
+            # Leave these empty instead of inventing them; the scorer treats empty as "no data".
+            "technographics": [],
+            "intent_signals": []
         })
 
         if len(leads) >= max_leads:
             break
 
     if not leads:
-        print("Using structured fallback lead dataset for target ICP...")
-        leads = get_mock_leads(industry, max_leads=max_leads)
+        if DEMO_MODE:
+            print("DEMO_MODE is on: returning FICTIONAL demo leads (flagged is_demo).")
+            leads = [{**l, "is_demo": True} for l in get_mock_leads(industry, max_leads=max_leads)]
+        else:
+            print("No real leads found (Apollo returned nothing). Returning an empty list. Set DEMO_MODE=true for fictional demo data.")
 
     print(f"Lead Discovery completed: {len(leads)} qualified leads returned.\n")
     return leads

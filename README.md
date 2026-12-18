@@ -1,210 +1,69 @@
-# AI Sales Intelligence Agent 🚀
-### Autonomous GTM Revenue Pipeline with 5-Dimension Lead Scoring, Multi-Agent LangGraph Research, 3-Step Outbound Sequences, Smartlead Automation & MCP Server
+# AI Sales Intelligence Agent
 
----
+A multi-agent pipeline that finds B2B leads, scores them, researches each company from its own website, and drafts a 3-email outreach sequence. It stops for human review before anything is sent.
 
-## 🌟 Overview
+It also exposes the pipeline as an MCP server, so Claude Desktop or Cursor can run it as tools.
 
-The **AI Sales Intelligence Agent** is an enterprise-grade autonomous revenue engine designed for GTM and AI Engineering workflows. Unlike basic single-prompt chatbots, this system executes an end-to-end sales prospecting lifecycle:
+> Status: a working prototype I built to learn agent orchestration, not a production system. No customers use it. The "Known gaps" section lists what is missing.
 
-1. **ICP Lead Discovery**: Queries Apollo + Apify for target buyer personas, enriching with technographic and buying intent signals.
-2. **5-Dimension Lead Scoring (0-100)**: Evaluates ICP Fit, Company Growth Signals, Tech Stack Match, Buying Intent, and Engagement Potential with structured JSON rationales. Segregates leads into **Hot (75-100)**, **Warm (50-74)**, and **Cold (0-49)** tiers.
-3. **Multi-Agent Deep Research (LangGraph)**: Orchestrates 3 specialized agents in sequence:
-   - `Company Researcher Agent`: Analyzes website, product portfolio, target customers, and tech stack.
-   - `Person Researcher Agent`: Profiles prospect mandate, priorities, role seniority, and psychographics.
-   - `Synthesizer Agent`: Assembles a unified sales intelligence dossier, pinpointing the optimal angle and personalized hooks.
-4. **3-Email Sequence Writer + Evals & Guardrails**: Drafts high-converting 3-email cadences:
-   - **Email 1 (Day 1)**: Pattern interrupt ($<60$ words, specific observation, zero pitch, single question).
-   - **Email 2 (Day 3)**: Value proof ($<80$ words, peer outcome / metric, soft CTA).
-   - **Email 3 (Day 7)**: Breakup email ($<40$ words, direct, respectful exit).
-   - **AI Eval Judge & Auto-Rewrite Guardrails**: Tests length, personalization, and CTA clarity ($0-100$). Auto-triggers up to 2 iterative rewrites if score $<70$.
-5. **Smartlead Outbound Integration**: Creates campaigns, attaches 3-email sequences, schedules sends (Day 1, 3, 7), and processes reply webhooks.
-6. **HubSpot CRM Sync**: Creates contacts, logs complete sequence notes with intel briefs, and updates statuses (`NEW` $\rightarrow$ `CONNECTED` $\rightarrow$ `REPLIED`).
-7. **FastMCP Server**: Exposes 5 MCP tools so Claude Desktop, Cursor, and any MCP-compatible AI agent can trigger or query the pipeline directly.
-8. **Modern React / Vite / TypeScript Dashboard**: Real-time analytics, lead scoring distribution, sequence preview drawer, campaign funnel charts, and interactive ICP runner.
-
----
-
-## 🏗️ Architecture
-
-```mermaid
-graph TD
-    User([User / MCP Client / Frontend]) -->|Trigger Pipeline / MCP Tool| API[FastAPI / FastMCP Server]
-    API --> Pipeline[Pipeline Orchestrator]
-    Pipeline --> Discovery[Lead Discovery Agent - Apollo / Apify]
-    Discovery --> Scorer[Lead Scoring Agent - 5 Dimensions 0-100]
-    Scorer -->|Cold < 50| DBStore[(Database - Cold Stored & Skipped)]
-    Scorer -->|Hot >= 75 or Warm >= 50| Research[Deep Research Graph - LangGraph]
-    
-    subgraph Deep Research Multi-Agent Graph
-        Research --> CompRes[Agent 1: Company Researcher]
-        CompRes --> PersRes[Agent 2: Person Researcher]
-        PersRes --> Synth[Agent 3: Synthesizer]
-    end
-    
-    Synth --> Writer[Sequence Writer Agent - 3-Email Cadence]
-    Writer --> Eval[Eval Agent & Quality Judge]
-    Eval -->|Score < 70| Rewrite[Auto-Rewrite Guardrail Max 2]
-    Rewrite --> Eval
-    Eval -->|Score >= 70| Integrations[Outbound & CRM Sync]
-    
-    subgraph Outbound & CRM Integrations
-        Integrations --> Smartlead[Smartlead API - Campaign & Schedule]
-        Integrations --> HubSpot[HubSpot CRM - Contacts, Notes & Status]
-    end
-    
-    Integrations --> DB[(PostgreSQL / SQLite Database)]
-    Smartlead -->|Reply Webhook| WebhookEndpoint[FastAPI Webhook Handler]
-    WebhookEndpoint -->|Status CONNECTED| HubSpot
-    WebhookEndpoint -->|Status REPLIED| DB
-```
-
----
-
-## 🛠️ Tech Stack
-
-- **Backend**: Python 3.11+, FastAPI, LangGraph, LangChain, SQLAlchemy, Pydantic, httpx, BeautifulSoup4
-- **LLM Engine**: Groq (`llama-3.3-70b-versatile` & `llama-3.1-8b-instant`)
-- **Protocol**: FastMCP (Model Context Protocol server)
-- **CRM & Outbound**: HubSpot API, Smartlead.ai API, Hunter.io API
-- **Data Scraping**: Apify Client (Apollo Scraper), Requests/HTTPX
-- **Database**: PostgreSQL / SQLite
-- **Frontend**: React 18, TypeScript, Vite, Recharts, Lucide Icons, Tailwind CSS
-- **Testing**: Pytest (Unit & Integration tests)
-- **Containerization**: Docker, Docker Compose
-
----
-
-## 📁 Repository Structure
+## What it does
 
 ```
-salesintelligence/
-├── backend/
-│   ├── agents/
-│   │   ├── discovery_agent.py      # Lead discovery with Apollo & technographics
-│   │   ├── scoring_agent.py        # 5-dimension lead scoring (0-100, Hot/Warm/Cold)
-│   │   ├── research_agent.py       # 3-agent LangGraph deep research workflow
-│   │   ├── sequence_writer.py      # 3-email sequence generator
-│   │   └── eval_agent.py           # Evaluation judge & auto-rewrite guardrails
-│   ├── api/
-│   │   └── routes.py               # REST API & Smartlead webhook endpoints
-│   ├── core/
-│   │   ├── config.py               # Settings & API keys
-│   │   ├── database.py             # SQLAlchemy models (Lead, Campaign, JobRun)
-│   │   ├── pipeline.py             # Full pipeline orchestrator
-│   │   └── scraper.py              # Clean web scraping utilities
-│   ├── integrations/
-│   │   ├── hubspot.py              # HubSpot CRM contact & note sync
-│   │   ├── smartlead.py            # Smartlead campaign & sequence automation
-│   │   └── hunter.py               # Hunter.io email lookup fallback
-│   ├── mcp/
-│   │   └── server.py               # FastMCP Server with 5 tools
-│   ├── main.py                     # FastAPI application entrypoint
-│   └── requirements.txt
-├── frontend/
-│   └── dashboard/                  # React + TypeScript + Vite + Recharts UI
-├── tests/
-│   └── test_agents.py              # Comprehensive Pytest test suite
-├── Dockerfile
-├── docker-compose.yml
-├── .env
-├── .gitignore
-└── README.md
+discover leads (Apollo via Apify)
+   -> find email (Hunter.io, if missing)
+   -> score lead (Hot / Warm / Cold)               Cold leads are stored and skipped
+   -> research (LangGraph, 3 agents)               stops early if the website cannot be read
+   -> write 3-email sequence + rule-based checks   one rewrite pass, then flagged for review
+   -> HUMAN REVIEW  (default)                      nothing is pushed to a campaign
+   -> optional push to Instantly + HubSpot sync    only with AUTO_PUSH_TO_CAMPAIGN=true
 ```
 
----
+Lead statuses you will see: `ready_for_review`, `needs_review` (an email failed its checks), `research_failed`, `skipped_cold`, `sequenced_active` (pushed), `error`.
 
-## ⚡ Quickstart Guide
+## Design decisions
 
-### 1. Prerequisites & Environment Setup
-Create a `.env` file in the project root:
-```env
-GROQ_API_KEY=gsk_your_groq_api_key
-APIFY_API_KEY=apify_api_your_key
-HUBSPOT_API_KEY=pat-na2-your_hubspot_token
-HUNTER_API_KEY=your_hunter_key
-SMARTLEAD_API_KEY=your_smartlead_api_key
-DATABASE_URL=sqlite:///./salesintelligence.db
-PORT=8000
-```
+- **No invented data.** Apollo's people search returns name, title, company and website. It does not return tech stack or buying intent, so those fields stay empty instead of being guessed, and the scorer treats empty as "no data".
+- **Scoring is honest about missing inputs.** Five dimensions, 0-20 each. A dimension is only scored if there is real input for it. With plain Apollo data, two are scorable (ICP fit, seniority); the other three are marked unavailable and left out of the total. The total is computed in code from the dimension scores, never taken from the model's own arithmetic. If the model fails or returns bad output, a deterministic title-based heuristic scores the lead and the breakdown says `scored_by: heuristic`.
+- **The research graph can stop.** It is a real conditional graph, not a straight chain: if the website cannot be scraped or the model's output is unusable, it ends with `research_ok=False` and the lead is marked `research_failed`. There is no fallback text, so emails are never written from made-up context.
+- **No model-invented proof points.** Email 2 may cite one result, and only the one you set in `SENDER_PROOF_POINT`. If it is empty, the writer is told to make no result claim and to describe what it would build instead.
+- **Rule-based email checks.** `eval_agent.py` scores length, absence of generic phrases, and a single clear call to action. These are string rules, not an LLM judge. They catch bloated generic emails; they do not verify factual accuracy.
+- **Review gate by default.** `AUTO_PUSH_TO_CAMPAIGN` is off. A placeholder campaign id from a failed Instantly call is never reported as a successful push.
 
-### 2. Install Dependencies
+## Stack
+
+Python, FastAPI, LangGraph, LangChain (Groq), SQLAlchemy (SQLite or Postgres), FastMCP, React + TypeScript + Vite dashboard, Docker. Model is set by `GROQ_MODEL` (default `openai/gpt-oss-120b`).
+
+## MCP tools
+
+`run_pipeline`, `score_lead`, `get_hot_leads_tool`, `get_campaign_stats_tool`, `update_lead_status_tool` (see `backend/mcp/server.py`).
+
+## Run it
+
 ```bash
-# Python backend
+cp .env.example .env          # add GROQ_API_KEY at minimum
 pip install -r backend/requirements.txt
-
-# React frontend
-cd frontend/dashboard
-npm install
+python backend/main.py        # API on :8000, docs at /docs
+python backend/mcp/server.py  # MCP server
+cd frontend/dashboard && npm install && npm run dev
 ```
 
-### 3. Run Backend API Server
-```bash
-python backend/main.py
-```
-*API available at `http://localhost:8000` | Interactive Swagger Docs at `http://localhost:8000/docs`*
+Without `APIFY_API_KEY` there is no lead source. Set `DEMO_MODE=true` to run on clearly flagged fictional leads.
 
-### 4. Run React Dashboard
-```bash
-cd frontend/dashboard
-npm run dev
-```
-*Dashboard opens at `http://localhost:3000`*
-
-### 5. Run FastMCP Server (for Claude Desktop / Cursor)
-```bash
-python backend/mcp/server.py
-```
-
-### 6. Run Test Suite
-```bash
-pytest tests/ -v
-```
-
----
-
-## 🤖 MCP Server Tools
-
-The platform provides 5 MCP tools ready for Claude Desktop / Cursor:
-
-| Tool | Parameters | Description |
-|---|---|---|
-| `run_pipeline` | `industry`, `employee_range`, `max_leads` | Executes the entire pipeline and returns structured execution summary |
-| `score_lead` | `name`, `title`, `company`, `website`, `technographics`, `intent_signals` | Evaluates a single lead across 5 dimensions with score ($0-100$) and reasoning |
-| `get_hot_leads` | `limit` | Returns highest-priority Hot leads with full 3-email sequences |
-| `get_campaign_stats` | `campaign_id` | Fetches open rate, reply rate, and delivery statistics from Smartlead |
-| `update_lead_status` | `lead_id`, `status` | Updates lead lifecycle status simultaneously in DB and HubSpot CRM |
-
----
-
-## 📊 5-Dimension Lead Scoring Model
-
-| Dimension | Points | Evaluation Focus |
-|---|---|---|
-| **ICP Fit** | 0 - 20 | Persona match (VP Sales, Head of RevOps, CRO) & company size |
-| **Growth Signals** | 0 - 20 | Hiring velocity, recent funding rounds, team expansion |
-| **Tech Stack Match** | 0 - 20 | Complementary tools (Salesforce, HubSpot, Segment, AWS) |
-| **Intent Signals** | 0 - 20 | Active outbound scaling, LinkedIn discussions, pain indicators |
-| **Engagement Potential** | 0 - 20 | Decision-maker authority, budget ownership |
-
-**Tier Thresholds:**
-- 🔥 **Hot Lead (75 - 100)**: Immediate deep research + 3-email sequence generated + Smartlead enrollment.
-- ⚡ **Warm Lead (50 - 74)**: Nurture research + sequenced + enrolled.
-- ❄️ **Cold Lead (0 - 49)**: Stored in database with audit justification; skipped from outreach to protect domain reputation.
-
----
-
-## 🧪 Verification & Testing Results
+## Tests
 
 ```bash
-tests/test_agents.py::test_scoring_returns_valid_tier PASSED             [ 20%]
-tests/test_agents.py::test_eval_catches_bad_email PASSED                 [ 40%]
-tests/test_agents.py::test_guardrail_triggers_valid_sequence PASSED      [ 60%]
-tests/test_agents.py::test_deep_research_graph_state PASSED              [ 80%]
-tests/test_agents.py::test_database_persistence PASSED                   [100%]
-
-======================== 5 passed in 30.80s ========================
+pip install pytest
+pytest -q
 ```
 
----
-```
+Current result: `32 passed, 1 skipped`. The tests run offline with a fake chat model. They cover the scoring rules, the research graph's early stop, the no-invented-data guarantees, the sequence checks, and the review gate. One live test against the real Groq API is skipped unless you run `RUN_LIVE_TESTS=1 pytest tests/test_live_smoke.py`.
+
+## Known gaps
+
+- **The API has no authentication and CORS is open.** Do not expose a deployed instance to the internet as-is.
+- **No measured accuracy.** I have not checked scores or research quality against labeled data, so Hot/Warm/Cold is a ranking aid, not a validated prediction.
+- **Lead sources are thin.** Apollo (through a third-party Apify actor that can change or break) is the only one. Tech stack and intent signals would need a real source such as BuiltWith or a funding feed.
+- **Sending is not tested end to end.** The pipeline's calls to Instantly and HubSpot are tested against fakes; the integration modules themselves have no tests and have not been run against live accounts. A Smartlead client exists in `integrations/smartlead.py` but the pipeline does not use it.
+- **The email checks are rules, not judgment**, as described above.
+- Logging is inconsistent: the scoring and research agents use the `logging` module, the rest still use `print`.
+- Scraping Apollo through a third party may breach Apollo's terms. Check them before real use.

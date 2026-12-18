@@ -33,3 +33,12 @@ SCORING_THRESHOLDS = {
 # Evaluation Quality Thresholds
 EVAL_PASS_SCORE = 70
 MAX_REWRITE_ATTEMPTS = 2
+
+
+# --- Safety switches (all default to the cautious setting) ---
+# Leads from the demo generator are fictional. They only appear when this is true, and are flagged is_demo.
+DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() == "true"
+# When false, the pipeline stops at "ready_for_review" and never pushes emails to a live campaign.
+AUTO_PUSH_TO_CAMPAIGN = os.getenv("AUTO_PUSH_TO_CAMPAIGN", "false").lower() == "true"
+# One REAL result you can stand behind, used in email 2. Leave empty and the writer makes no result claim.
+SENDER_PROOF_POINT = os.getenv("SENDER_PROOF_POINT", "").strip()

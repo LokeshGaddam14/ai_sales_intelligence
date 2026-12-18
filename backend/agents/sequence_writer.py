@@ -4,11 +4,13 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 
 try:
-    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL
+    from backend.core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, SENDER_PROOF_POINT
     from backend.agents.eval_agent import evaluate_email
+    from backend.agents.scoring_agent import parse_json
 except ModuleNotFoundError:
-    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL
+    from core.config import GROQ_API_KEY, DEFAULT_GROQ_MODEL, SENDER_PROOF_POINT
     from agents.eval_agent import evaluate_email
+    from agents.scoring_agent import parse_json
 
 MAX_REWRITE_ATTEMPTS = 2
 EVAL_PASS_SCORE = 70
@@ -28,7 +30,8 @@ def write_single_email(step: int, lead: dict, feedback: str = "") -> dict:
     synthesized = lead.get("synthesized_report", {})
     hook = synthesized.get("personalization_hook", "")
     pain = synthesized.get("primary_pain_point", "")
-    proof = synthesized.get("resonance_proof_point", "")
+    # Proof comes from YOUR config (SENDER_PROOF_POINT), never from a model. Empty = make no result claim.
+    proof = SENDER_PROOF_POINT
     angle = synthesized.get("recommended_angle", "")
 
     templates = {
@@ -50,7 +53,7 @@ Rules:
             "instructions": f"""Write Email 2 — Value Proof.
 Rules:
 - Reference the primary pain point: {pain}
-- Include a specific result or proof point: {proof}
+- {f'You may cite exactly this real result and nothing else: {proof}' if proof else 'Do NOT claim any result, statistic or customer. Instead say concretely what you would build for them.'}
 - Soft CTA — "worth a quick chat?" or similar
 - Max 80 words in body
 - Follow up naturally from Email 1
@@ -92,18 +95,11 @@ Respond ONLY in this exact JSON format:
         "company": company
     })
 
-    try:
-        text = response.content.strip()
-        if "```" in text:
-            text = text.split("```")[1].replace("json", "").strip()
-        draft = json.loads(text)
-    except Exception as e:
-        print(f"  Email parse error: {e}")
-        draft = {
-            "subject": f"quick thought for {company}",
-            "body": f"Hi {name}, saw something relevant to {company}. Worth a quick chat?",
-            "preview": f"Thought this might be relevant..."
-        }
+    draft = parse_json(response.content)
+    if not draft.get("body"):
+        # No generic stand-in email: an empty draft is flagged and never pushed anywhere.
+        return {"step": step, "type": config["type"], "day": config["day"],
+                "subject": "", "body": "", "preview": "", "failed": True}
 
     return {
         "step": step,
@@ -129,6 +125,11 @@ def generate_sequence(lead: dict) -> dict:
 
         for attempt in range(MAX_REWRITE_ATTEMPTS + 1):
             draft = write_single_email(step, lead, feedback)
+            if draft.get("failed"):
+                draft["eval_score"], draft["eval_feedback"] = 0, "model returned no usable email"
+                if attempt == MAX_REWRITE_ATTEMPTS:
+                    email = draft
+                continue
             eval_result = evaluate_email(draft)
             draft["eval_score"] = eval_result["eval_score"]
             draft["eval_feedback"] = eval_result["feedback"]
@@ -148,7 +149,8 @@ def generate_sequence(lead: dict) -> dict:
 
         sequence.append(email)
 
-    return {**lead, "email_sequence": sequence}
+    needs_review = any(e.get("flagged") or e.get("failed") for e in sequence)
+    return {**lead, "email_sequence": sequence, "sequence_needs_review": needs_review}
 
 
 if __name__ == "__main__":
@@ -162,9 +164,8 @@ if __name__ == "__main__":
         "title": "Sales Representative",
         "company": "Vendella",
         "synthesized_report": {
-            "personalization_hook": "Congrats on driving Vendella's 97% in-stock guarantee forward — your knack for turning that reliability into closed deals is impressive.",
+            "personalization_hook": "Vendella lists a portal for real-time stock visibility.",
             "primary_pain_point": "Lack of real-time inventory visibility that slows quoting.",
-            "resonance_proof_point": "Teams like yours cut quoting time by 60% using automated workflows.",
             "recommended_angle": "Position as a sales-enablement partner that plugs into their portal."
         }
     }
