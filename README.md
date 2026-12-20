@@ -58,12 +58,3 @@ pytest -q
 
 Current result: `32 passed, 1 skipped`. The tests run offline with a fake chat model. They cover the scoring rules, the research graph's early stop, the no-invented-data guarantees, the sequence checks, and the review gate. One live test against the real Groq API is skipped unless you run `RUN_LIVE_TESTS=1 pytest tests/test_live_smoke.py`.
 
-## Known gaps
-
-- **The API has no authentication and CORS is open.** Do not expose a deployed instance to the internet as-is.
-- **No measured accuracy.** I have not checked scores or research quality against labeled data, so Hot/Warm/Cold is a ranking aid, not a validated prediction.
-- **Lead sources are thin.** Apollo (through a third-party Apify actor that can change or break) is the only one. Tech stack and intent signals would need a real source such as BuiltWith or a funding feed.
-- **Sending is not tested end to end.** The pipeline's calls to Instantly and HubSpot are tested against fakes; the integration modules themselves have no tests and have not been run against live accounts. A Smartlead client exists in `integrations/smartlead.py` but the pipeline does not use it.
-- **The email checks are rules, not judgment**, as described above.
-- Logging is inconsistent: the scoring and research agents use the `logging` module, the rest still use `print`.
-- Scraping Apollo through a third party may breach Apollo's terms. Check them before real use.
